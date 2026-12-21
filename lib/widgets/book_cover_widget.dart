@@ -3,25 +3,36 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/book.dart';
 
-/// Displays a book/comic/audiobook cover with subtle spine sheen or an editorial fallback cover.
+/// Displays a book/comic/audiobook cover with subtle spine sheen, optional grayscale, and finished tick.
 class BookCoverWidget extends StatelessWidget {
   final Book book;
   final double borderRadius;
   final bool showGloss;
+  final bool grayscale;
+  final bool showFinishedTick;
 
   const BookCoverWidget({
     super.key,
     required this.book,
     this.borderRadius = 6,
     this.showGloss = true,
+    this.grayscale = false,
+    this.showFinishedTick = false,
   });
+
+  static const _grayscaleFilter = ColorFilter.matrix(<double>[
+    0.2126, 0.7152, 0.0722, 0, 0,
+    0.2126, 0.7152, 0.0722, 0, 0,
+    0.2126, 0.7152, 0.0722, 0, 0,
+    0,      0,      0,      1, 0,
+  ]);
 
   @override
   Widget build(BuildContext context) {
     final hasFile =
         book.coverPath != null && File(book.coverPath!).existsSync();
 
-    return ClipRRect(
+    Widget cover = ClipRRect(
       borderRadius: BorderRadius.circular(borderRadius),
       child: Stack(
         fit: StackFit.expand,
@@ -52,9 +63,36 @@ class BookCoverWidget extends StatelessWidget {
                 ),
               ),
             ),
+          if (showFinishedTick)
+            Positioned(
+              right: 6,
+              bottom: 6,
+              child: Container(
+                width: 24,
+                height: 24,
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.78),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white70, width: 1.4),
+                ),
+                child: const Icon(
+                  Icons.check,
+                  color: Colors.white,
+                  size: 15,
+                ),
+              ),
+            ),
         ],
       ),
     );
+
+    if (grayscale) {
+      cover = ColorFiltered(
+        colorFilter: _grayscaleFilter,
+        child: Opacity(opacity: 0.78, child: cover),
+      );
+    }
+    return cover;
   }
 }
 

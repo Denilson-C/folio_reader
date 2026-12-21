@@ -4,6 +4,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:folio_reader/main.dart';
 import 'package:folio_reader/models/book.dart';
+import 'package:folio_reader/screens/home_screen.dart';
+import 'package:folio_reader/screens/library_screen.dart';
 import 'package:folio_reader/services/epub_service.dart';
 import 'package:folio_reader/services/import_service.dart';
 import 'package:folio_reader/services/preferences_service.dart';
@@ -144,5 +146,73 @@ void main() {
     tester.view.physicalSize = const Size(800, 1280);
     await tester.pumpAndSettle();
     expect(find.text('Início'), findsWidgets);
+  });
+
+  testWidgets('HomeScreen hides +18 books and Library separates finished items',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await PreferencesService.instance.init();
+
+    final normalBook = Book(
+      id: 'b1',
+      title: 'Livro Padrão',
+      author: 'Autor',
+      category: BookCategory.book,
+      format: BookFormat.epub,
+      localPath: '/tmp/b1.epub',
+      addedAt: DateTime(2026),
+    );
+    final finishedBook = Book(
+      id: 'b2',
+      title: 'Livro Concluído',
+      author: 'Autor',
+      category: BookCategory.book,
+      format: BookFormat.epub,
+      localPath: '/tmp/b2.epub',
+      isFinished: true,
+      addedAt: DateTime(2026),
+    );
+    final adultComic = Book(
+      id: 'c1',
+      title: 'HQ Secreta',
+      author: 'Autor',
+      category: BookCategory.comic,
+      format: BookFormat.cbz,
+      localPath: '/tmp/c1.cbz',
+      isAdult: true,
+      addedAt: DateTime(2026),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: HomeScreen(
+            books: [adultComic, normalBook],
+            readingLogs: const {},
+            onOpenBook: (_) {},
+            onOpenImport: () {},
+            onOpenSmb: () {},
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Livro Padrão'), findsWidgets);
+    expect(find.text('HQ Secreta'), findsNothing);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: LibraryScreen(
+            books: [normalBook, finishedBook],
+            onOpenBook: (_) {},
+            onImportLocal: () {},
+            onOpenSmb: () {},
+            onLibraryChanged: () {},
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Lidos (1)'), findsOneWidget);
+    expect(find.byIcon(Icons.check), findsWidgets);
   });
 }

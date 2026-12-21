@@ -66,7 +66,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final prefs = PreferencesService.instance;
-    final featured = widget.books.take(8).toList();
+    final featured = widget.books.where((b) => !b.isAdult).take(8).toList();
     final isLandscapeNow =
         MediaQuery.of(context).size.width > MediaQuery.of(context).size.height;
     final currentPageVal = isLandscapeNow ? _landscapePage : _portraitPage;

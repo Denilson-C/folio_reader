@@ -18,6 +18,7 @@ class _LibraryEntry {
   final String? seriesName;
 
   bool get isSeriesStack => seriesBooks.length > 1;
+  bool get isAllFinished => seriesBooks.every((b) => b.isFinished);
 
   const _LibraryEntry({
     required this.primary,
@@ -441,7 +442,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Expanded(child: BookCoverWidget(book: vol)),
+                            Expanded(
+                              child: BookCoverWidget(
+                                book: vol,
+                                grayscale: vol.isFinished,
+                                showFinishedTick: vol.isFinished,
+                              ),
+                            ),
                             const SizedBox(height: 6),
                             Text(
                               vol.title,
@@ -594,6 +601,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
       builder: (context, _) {
         final filtered = _filteredBooks;
         final entries = _buildEntries(filtered, prefs.stackSeries);
+        final activeEntries =
+            entries.where((e) => !e.isAllFinished).toList();
+        final finishedEntries =
+            entries.where((e) => e.isAllFinished).toList();
         final width = MediaQuery.of(context).size.width;
         final crossAxisCount = width >= 900 ? 5 : (width >= 600 ? 4 : 3);
 
@@ -766,78 +777,76 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     : _isGrid
                         ? CustomScrollView(
                             slivers: [
-                              SliverPadding(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 16, vertical: 8),
-                                sliver: SliverGrid(
-                                  gridDelegate:
-                                      SliverGridDelegateWithFixedCrossAxisCount(
-                                    crossAxisCount: crossAxisCount,
-                                    mainAxisSpacing: 16,
-                                    crossAxisSpacing: 12,
-                                    childAspectRatio: 0.62,
-                                  ),
-                                  delegate: SliverChildBuilderDelegate(
-                                    (ctx, i) {
-                                      final entry = entries[i];
-                                      final b = entry.primary;
-                                      return GestureDetector(
-                                        onTap: () {
-                                          if (entry.isSeriesStack) {
-                                            _showSeriesBottomSheet(entry);
-                                          } else {
-                                            widget.onOpenBook(b);
-                                          }
-                                        },
-                                        onLongPress: () => _showBookActions(b),
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Expanded(
-                                              child: entry.isSeriesStack
-                                                  ? _SeriesStackCover(
-                                                      entry: entry)
-                                                  : BookCoverWidget(book: b),
-                                            ),
-                                            const SizedBox(height: 6),
-                                            Row(
-                                              children: [
-                                                if (!entry.isSeriesStack &&
-                                                    b.isFinished) ...[
-                                                  const Icon(
-                                                    Icons.check,
-                                                    size: 13,
-                                                    color: Colors.greenAccent,
-                                                  ),
-                                                  const SizedBox(width: 4),
-                                                ],
-                                                Expanded(
-                                                  child: Text(
-                                                    entry.isSeriesStack
-                                                        ? '${entry.seriesName ?? b.title} (${entry.seriesBooks.length})'
-                                                        : b.statusLabel,
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: TextStyle(
-                                                      fontSize: 12,
-                                                      color: b.isFinished
-                                                          ? Colors.white70
-                                                          : Colors.white54,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ],
-                                        ),
-                                      );
-                                    },
-                                    childCount: entries.length,
+                              if (activeEntries.isNotEmpty)
+                                SliverPadding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 16, vertical: 8),
+                                  sliver: SliverGrid(
+                                    gridDelegate:
+                                        SliverGridDelegateWithFixedCrossAxisCount(
+                                      crossAxisCount: crossAxisCount,
+                                      mainAxisSpacing: 16,
+                                      crossAxisSpacing: 12,
+                                      childAspectRatio: 0.62,
+                                    ),
+                                    delegate: SliverChildBuilderDelegate(
+                                      (ctx, i) =>
+                                          _buildGridItem(activeEntries[i]),
+                                      childCount: activeEntries.length,
+                                    ),
                                   ),
                                 ),
-                              ),
+                              if (finishedEntries.isNotEmpty) ...[
+                                SliverToBoxAdapter(
+                                  child: Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                        16, 18, 16, 8),
+                                    child: Row(
+                                      children: [
+                                        const Icon(
+                                          Icons.check_circle_outline,
+                                          size: 16,
+                                          color: Colors.white54,
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          'Lidos (${finishedEntries.length})',
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: Colors.white54,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        const Expanded(
+                                          child: Divider(
+                                            color: Colors.white12,
+                                            height: 1,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                SliverPadding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 16, vertical: 8),
+                                  sliver: SliverGrid(
+                                    gridDelegate:
+                                        SliverGridDelegateWithFixedCrossAxisCount(
+                                      crossAxisCount: crossAxisCount,
+                                      mainAxisSpacing: 16,
+                                      crossAxisSpacing: 12,
+                                      childAspectRatio: 0.62,
+                                    ),
+                                    delegate: SliverChildBuilderDelegate(
+                                      (ctx, i) =>
+                                          _buildGridItem(finishedEntries[i]),
+                                      childCount: finishedEntries.length,
+                                    ),
+                                  ),
+                                ),
+                              ],
                               SliverToBoxAdapter(
                                 child: Padding(
                                   padding:
@@ -855,51 +864,44 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               ),
                             ],
                           )
-                        : ListView.separated(
+                        : ListView(
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 16, vertical: 8),
-                            itemCount: entries.length,
-                            separatorBuilder: (_, _) =>
-                                const SizedBox(height: 10),
-                            itemBuilder: (_, i) {
-                              final entry = entries[i];
-                              final b = entry.primary;
-                              return ListTile(
-                                contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 10, vertical: 4),
-                                leading: SizedBox(
-                                  width: 48,
-                                  height: 68,
-                                  child: BookCoverWidget(
-                                      book: b, borderRadius: 4),
-                                ),
-                                title: Text(
-                                  entry.isSeriesStack
-                                      ? '${entry.seriesName ?? b.title} (${entry.seriesBooks.length} vols)'
-                                      : b.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                subtitle:
-                                    Text('${b.author} • ${b.statusLabel}'),
-                                trailing: entry.isSeriesStack
-                                    ? const Icon(Icons.layers_outlined,
-                                        size: 18)
-                                    : Text(
-                                        '${b.progressPercent}%',
-                                        style: const TextStyle(
-                                            color: Colors.white54),
+                            children: [
+                              ...activeEntries.map(_buildListItem),
+                              if (finishedEntries.isNotEmpty) ...[
+                                Padding(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(4, 18, 4, 8),
+                                  child: Row(
+                                    children: [
+                                      const Icon(
+                                        Icons.check_circle_outline,
+                                        size: 16,
+                                        color: Colors.white54,
                                       ),
-                                onTap: () {
-                                  if (entry.isSeriesStack) {
-                                    _showSeriesBottomSheet(entry);
-                                  } else {
-                                    widget.onOpenBook(b);
-                                  }
-                                },
-                                onLongPress: () => _showBookActions(b),
-                              );
-                            },
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        'Lidos (${finishedEntries.length})',
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          color: Colors.white54,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      const Expanded(
+                                        child: Divider(
+                                          color: Colors.white12,
+                                          height: 1,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                ...finishedEntries.map(_buildListItem),
+                              ],
+                            ],
                           ),
               ),
             ],
@@ -908,11 +910,114 @@ class _LibraryScreenState extends State<LibraryScreen> {
       },
     );
   }
+
+  Widget _buildGridItem(_LibraryEntry entry) {
+    final b = entry.primary;
+    final finished = entry.isAllFinished;
+    return GestureDetector(
+      onTap: () {
+        if (entry.isSeriesStack) {
+          _showSeriesBottomSheet(entry);
+        } else {
+          widget.onOpenBook(b);
+        }
+      },
+      onLongPress: () => _showBookActions(b),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: entry.isSeriesStack
+                ? _SeriesStackCover(entry: entry, grayscale: finished)
+                : BookCoverWidget(
+                    book: b,
+                    grayscale: finished,
+                    showFinishedTick: finished,
+                  ),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              if (finished) ...[
+                const Icon(
+                  Icons.check,
+                  size: 13,
+                  color: Colors.white70,
+                ),
+                const SizedBox(width: 4),
+              ],
+              Expanded(
+                child: Text(
+                  entry.isSeriesStack
+                      ? '${entry.seriesName ?? b.title} (${entry.seriesBooks.length})'
+                      : b.statusLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: finished ? Colors.white60 : Colors.white54,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildListItem(_LibraryEntry entry) {
+    final b = entry.primary;
+    final finished = entry.isAllFinished;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: ListTile(
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        leading: SizedBox(
+          width: 48,
+          height: 68,
+          child: BookCoverWidget(
+            book: b,
+            borderRadius: 4,
+            grayscale: finished,
+            showFinishedTick: finished,
+          ),
+        ),
+        title: Text(
+          entry.isSeriesStack
+              ? '${entry.seriesName ?? b.title} (${entry.seriesBooks.length} vols)'
+              : b.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(color: finished ? Colors.white60 : Colors.white),
+        ),
+        subtitle: Text('${b.author} • ${b.statusLabel}'),
+        trailing: finished
+            ? const Icon(Icons.check_circle, color: Colors.white70, size: 20)
+            : (entry.isSeriesStack
+                ? const Icon(Icons.layers_outlined, size: 18)
+                : Text(
+                    '${b.progressPercent}%',
+                    style: const TextStyle(color: Colors.white54),
+                  )),
+        onTap: () {
+          if (entry.isSeriesStack) {
+            _showSeriesBottomSheet(entry);
+          } else {
+            widget.onOpenBook(b);
+          }
+        },
+        onLongPress: () => _showBookActions(b),
+      ),
+    );
+  }
 }
 
 class _SeriesStackCover extends StatelessWidget {
   final _LibraryEntry entry;
-  const _SeriesStackCover({required this.entry});
+  final bool grayscale;
+  const _SeriesStackCover({required this.entry, this.grayscale = false});
 
   @override
   Widget build(BuildContext context) {
@@ -928,7 +1033,11 @@ class _SeriesStackCover extends StatelessWidget {
           bottom: -4,
           child: Opacity(
             opacity: 0.55,
-            child: BookCoverWidget(book: second, showGloss: false),
+            child: BookCoverWidget(
+              book: second,
+              showGloss: false,
+              grayscale: grayscale,
+            ),
           ),
         ),
         Positioned.fill(
@@ -943,7 +1052,11 @@ class _SeriesStackCover extends StatelessWidget {
                 ),
               ],
             ),
-            child: BookCoverWidget(book: top),
+            child: BookCoverWidget(
+              book: top,
+              grayscale: grayscale,
+              showFinishedTick: grayscale,
+            ),
           ),
         ),
         Positioned(
