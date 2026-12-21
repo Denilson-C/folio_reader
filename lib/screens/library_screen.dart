@@ -1,0 +1,1033 @@
+import 'dart:io';
+import 'package:material_ui/material_ui.dart';
+
+import '../models/book.dart';
+import '../services/database_service.dart';
+import '../services/import_service.dart';
+import '../services/preferences_service.dart';
+import '../services/smb_service.dart';
+import '../widgets/book_cover_widget.dart';
+
+enum LibraryFilter { all, reading, unread, finished }
+
+enum LibrarySort { recent, title }
+
+class _LibraryEntry {
+  final Book primary;
+  final List<Book> seriesBooks;
+  final String? seriesName;
+
+  bool get isSeriesStack => seriesBooks.length > 1;
+
+  const _LibraryEntry({
+    required this.primary,
+    required this.seriesBooks,
+    this.seriesName,
+  });
+}
+
+/// Library tab ("Biblioteca"): Livros | Audiolivros | HQs, series stacking, hidden +18 comics, and watched folders.
+class LibraryScreen extends StatefulWidget {
+  final List<Book> books;
+  final ValueChanged<Book> onOpenBook;
+  final VoidCallback onImportLocal;
+  final VoidCallback onOpenSmb;
+  final VoidCallback onLibraryChanged;
+
+  const LibraryScreen({
+    super.key,
+    required this.books,
+    required this.onOpenBook,
+    required this.onImportLocal,
+    required this.onOpenSmb,
+    required this.onLibraryChanged,
+  });
+
+  @override
+  State<LibraryScreen> createState() => _LibraryScreenState();
+}
+
+class _LibraryScreenState extends State<LibraryScreen> {
+  BookCategory _category = BookCategory.book;
+  LibraryFilter _filter = LibraryFilter.all;
+  LibrarySort _sort = LibrarySort.recent;
+  bool _isGrid = true;
+  bool _showAdultComics = false;
+
+  List<Book> get _filteredBooks {
+    var list = widget.books.where((b) => b.category == _category).toList();
+    if (_category == BookCategory.comic) {
+      list = list.where((b) => b.isAdult == _showAdultComics).toList();
+    } else {
+      list = list.where((b) => !b.isAdult).toList();
+    }
+
+    switch (_filter) {
+      case LibraryFilter.all:
+        break;
+      case LibraryFilter.reading:
+        list = list.where((b) => !b.isFinished && b.currentPage > 0).toList();
+      case LibraryFilter.unread:
+        list = list
+            .where((b) =>
+                !b.isFinished && b.currentPage == 0 && b.lastReadAt == null)
+            .toList();
+      case LibraryFilter.finished:
+        list = list.where((b) => b.isFinished).toList();
+    }
+    if (_sort == LibrarySort.title) {
+      list.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+    } else {
+      list.sort((a, b) =>
+          (b.lastReadAt ?? b.addedAt).compareTo(a.lastReadAt ?? a.addedAt));
+    }
+    return list;
+  }
+
+  List<_LibraryEntry> _buildEntries(List<Book> books, bool stackSeries) {
+    if (!stackSeries) {
+      return books
+          .map((b) => _LibraryEntry(primary: b, seriesBooks: [b]))
+          .toList();
+    }
+
+    final grouped = <String, List<Book>>{};
+    final orderKeys = <String>[];
+    for (final b in books) {
+      final sName =
+          (b.seriesName?.trim().isNotEmpty == true)
+              ? b.seriesName!.trim()
+              : ImportService.inferSeriesName(b.title);
+      final key = sName != null ? 'series::${sName.toLowerCase()}' : 'id::${b.id}';
+      if (!grouped.containsKey(key)) {
+        grouped[key] = [];
+        orderKeys.add(key);
+      }
+      grouped[key]!.add(b);
+    }
+
+    return orderKeys.map((key) {
+      final list = grouped[key]!;
+      list.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+      final primary = list.reduce((a, b) =>
+          (a.lastReadAt ?? a.addedAt).isAfter(b.lastReadAt ?? b.addedAt)
+              ? a
+              : b);
+      final sName = key.startsWith('series::')
+          ? (primary.seriesName?.trim().isNotEmpty == true
+              ? primary.seriesName!.trim()
+              : ImportService.inferSeriesName(primary.title))
+          : null;
+      return _LibraryEntry(
+        primary: primary,
+        seriesBooks: list,
+        seriesName: sName,
+      );
+    }).toList();
+  }
+
+  String _categoryNoun(int count) {
+    switch (_category) {
+      case BookCategory.book:
+        return count == 1 ? 'livro' : 'livros';
+      case BookCategory.audiobook:
+        return count == 1 ? 'audiolivro' : 'audiolivros';
+      case BookCategory.comic:
+        if (_showAdultComics) {
+          return count == 1 ? 'HQ adulto' : 'HQs adultos';
+        }
+        return count == 1 ? 'HQ' : 'HQs';
+    }
+  }
+
+  void _showAddSheet() {
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 8),
+            ListTile(
+              leading: const Icon(Icons.insert_drive_file_outlined),
+              title: const Text('Dispositivo: selecionar arquivos'),
+              subtitle: const Text('EPUB, PDF, CBZ, CBR, MP3 ou M4B'),
+              onTap: () {
+                Navigator.pop(ctx);
+                widget.onImportLocal();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.create_new_folder_outlined),
+              title: const Text('Dispositivo: pastas vigiadas'),
+              subtitle: const Text(
+                'Selecionar múltiplas pastas para varredura automática',
+              ),
+              onTap: () {
+                Navigator.pop(ctx);
+                _showLocalWatchedFoldersSheet();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.dns_outlined),
+              title: const Text('NAS (SMB): servidores e pastas vigiadas'),
+              subtitle: const Text(
+                'Explorar rede, baixar ou marcar múltiplas pastas no NAS',
+              ),
+              onTap: () {
+                Navigator.pop(ctx);
+                _showNasAddSubmenu();
+              },
+            ),
+            const SizedBox(height: 12),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showLocalWatchedFoldersSheet() {
+    final prefs = PreferencesService.instance;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => AnimatedBuilder(
+        animation: prefs,
+        builder: (_, _) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Pastas vigiadas do dispositivo',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 4),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Ativar varredura automática'),
+                  value: prefs.watchedSyncEnabled,
+                  onChanged: prefs.setWatchedSyncEnabled,
+                ),
+                const Divider(height: 16),
+                if (prefs.watchedLocalFolders.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
+                    child: Text(
+                      'Nenhuma pasta selecionada. Adicione uma ou mais pastas abaixo.',
+                      style: TextStyle(color: Colors.white60),
+                    ),
+                  )
+                else
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 220),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: prefs.watchedLocalFolders.length,
+                      itemBuilder: (_, i) {
+                        final folder = prefs.watchedLocalFolders[i];
+                        return ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.folder,
+                              color: Colors.amberAccent),
+                          title: Text(
+                            folder,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 13),
+                          ),
+                          trailing: IconButton(
+                            icon: const Icon(Icons.close, size: 18),
+                            onPressed: () =>
+                                prefs.removeWatchedLocalFolder(folder),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () async {
+                          final picked = await ImportService.instance
+                              .pickWatchedDirectory();
+                          if (picked != null) {
+                            await prefs.addWatchedLocalFolder(picked);
+                            await prefs.setWatchedSyncEnabled(true);
+                          }
+                        },
+                        icon: const Icon(Icons.add),
+                        label: const Text('Adicionar pasta'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: () async {
+                          Navigator.pop(ctx);
+                          try {
+                            final added = await ImportService.instance
+                                .scanWatchedLocalFolders(
+                              ignoreToggle: true,
+                              promptPermission: true,
+                            );
+                            widget.onLibraryChanged();
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    'Varredura concluída: ${added.length} novo(s) livro(s).',
+                                  ),
+                                ),
+                              );
+                            }
+                          } catch (e) {
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(e.toString()),
+                                  duration: const Duration(seconds: 5),
+                                ),
+                              );
+                            }
+                          }
+                        },
+                        icon: const Icon(Icons.sync),
+                        label: const Text('Varrer agora'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showNasAddSubmenu() {
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 8),
+            ListTile(
+              leading: const Icon(Icons.folder_shared_outlined),
+              title: const Text('Explorar servidores & marcar pastas vigiadas'),
+              subtitle: const Text(
+                'Navegue no NAS e toque em "Vigiar pasta" em quantas pastas quiser',
+              ),
+              onTap: () {
+                Navigator.pop(ctx);
+                widget.onOpenSmb();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.sync),
+              title: const Text('Sincronizar pastas vigiadas do NAS agora'),
+              subtitle: const Text(
+                'Baixa novos arquivos das pastas marcadas e sincroniza progresso',
+              ),
+              onTap: () async {
+                Navigator.pop(ctx);
+                final servers = await DatabaseService.instance.getSmbServers();
+                if (servers.isEmpty) {
+                  widget.onOpenSmb();
+                  return;
+                }
+                var count = 0;
+                for (final s in servers) {
+                  try {
+                    final res = await SmbService.instance.syncWithServer(s);
+                    count += res.downloadedBooks;
+                  } catch (e) {
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            '${s.name}: ${SmbService.formatError(e)}',
+                          ),
+                        ),
+                      );
+                    }
+                  }
+                }
+                widget.onLibraryChanged();
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        'NAS sincronizado ($count novo(s) arquivo(s)).',
+                      ),
+                    ),
+                  );
+                }
+              },
+            ),
+            const SizedBox(height: 12),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showSeriesBottomSheet(_LibraryEntry stack) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF141418),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 14),
+                  decoration: BoxDecoration(
+                    color: Colors.white24,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              Text(
+                stack.seriesName ?? stack.primary.title,
+                style: const TextStyle(
+                  fontFamily: 'serif',
+                  fontSize: 20,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '${stack.seriesBooks.length} volumes',
+                style: const TextStyle(color: Colors.white54, fontSize: 13),
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                height: 230,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: stack.seriesBooks.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 12),
+                  itemBuilder: (_, i) {
+                    final vol = stack.seriesBooks[i];
+                    return GestureDetector(
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        widget.onOpenBook(vol);
+                      },
+                      onLongPress: () {
+                        Navigator.pop(ctx);
+                        _showBookActions(vol);
+                      },
+                      child: SizedBox(
+                        width: 124,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(child: BookCoverWidget(book: vol)),
+                            const SizedBox(height: 6),
+                            Text(
+                              vol.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            Text(
+                              vol.statusLabel,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: Colors.white54,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _editSeriesName(Book book) async {
+    final ctrl = TextEditingController(
+      text: book.seriesName ?? ImportService.inferSeriesName(book.title) ?? '',
+    );
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Nome da série / coleção'),
+        content: TextField(
+          controller: ctrl,
+          decoration: const InputDecoration(
+            hintText: 'Ex: One Piece, Duna...',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Salvar'),
+          ),
+        ],
+      ),
+    );
+    if (saved == true) {
+      await DatabaseService.instance.upsertBook(
+        book.copyWith(seriesName: ctrl.text.trim()),
+      );
+      widget.onLibraryChanged();
+    }
+  }
+
+  Future<void> _showBookActions(Book book) async {
+    await showModalBottomSheet(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              title: Text(
+                book.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              subtitle:
+                  Text('${book.author} • ${book.format.name.toUpperCase()}'),
+            ),
+            ListTile(
+              leading: Icon(book.isFinished
+                  ? Icons.restart_alt
+                  : Icons.check_circle_outline),
+              title: Text(
+                book.isFinished ? 'Marcar como não lido' : 'Marcar como lido',
+              ),
+              onTap: () async {
+                Navigator.pop(ctx);
+                await DatabaseService.instance.upsertBook(
+                  book.copyWith(isFinished: !book.isFinished),
+                );
+                widget.onLibraryChanged();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.layers_outlined),
+              title: const Text('Definir / editar série'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _editSeriesName(book);
+              },
+            ),
+            if (book.category == BookCategory.comic)
+              ListTile(
+                leading: Icon(
+                  book.isAdult ? Icons.visibility : Icons.visibility_off_outlined,
+                ),
+                title: Text(
+                  book.isAdult
+                      ? 'Mover para HQs padrão'
+                      : 'Mover para HQs Adulto (+18 oculto)',
+                ),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  await DatabaseService.instance.upsertBook(
+                    book.copyWith(isAdult: !book.isAdult),
+                  );
+                  widget.onLibraryChanged();
+                },
+              ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline, color: Colors.redAccent),
+              title: const Text('Remover da biblioteca',
+                  style: TextStyle(color: Colors.redAccent)),
+              onTap: () async {
+                Navigator.pop(ctx);
+                await DatabaseService.instance.deleteBook(book.id);
+                try {
+                  final f = File(book.localPath);
+                  if (await f.exists()) await f.delete();
+                } catch (_) {}
+                widget.onLibraryChanged();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final prefs = PreferencesService.instance;
+    return AnimatedBuilder(
+      animation: prefs,
+      builder: (context, _) {
+        final filtered = _filteredBooks;
+        final entries = _buildEntries(filtered, prefs.stackSeries);
+        final width = MediaQuery.of(context).size.width;
+        final crossAxisCount = width >= 900 ? 5 : (width >= 600 ? 4 : 3);
+
+        return SafeArea(
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 16, 10),
+                child: Row(
+                  children: [
+                    const Text(
+                      'Biblioteca',
+                      style: TextStyle(
+                        fontFamily: 'serif',
+                        fontSize: 30,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (_category == BookCategory.comic && _showAdultComics) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: Colors.redAccent.withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                              color: Colors.redAccent.withValues(alpha: 0.5)),
+                        ),
+                        child: const Text(
+                          '+18',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.redAccent,
+                          ),
+                        ),
+                      ),
+                    ],
+                    const Spacer(),
+                    Material(
+                      color: Colors.white,
+                      shape: const CircleBorder(),
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: _showAddSheet,
+                        child: const SizedBox(
+                          width: 38,
+                          height: 38,
+                          child: Icon(Icons.add, color: Colors.black, size: 22),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
+                child: _CategoryTabs(
+                  selected: _category,
+                  onChanged: (c) => setState(() => _category = c),
+                  onComicLongPress: () => setState(() {
+                    _category = BookCategory.comic;
+                    _showAdultComics = !_showAdultComics;
+                  }),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 6, 12, 6),
+                child: Row(
+                  children: [
+                    PopupMenuButton<String>(
+                      onSelected: (val) {
+                        if (val == 'toggle_adult') {
+                          setState(() => _showAdultComics = !_showAdultComics);
+                        } else {
+                          setState(() {
+                            _filter = LibraryFilter.values
+                                .firstWhere((f) => f.name == val);
+                          });
+                        }
+                      },
+                      itemBuilder: (_) => [
+                        const PopupMenuItem(
+                            value: 'all', child: Text('Todos')),
+                        const PopupMenuItem(
+                            value: 'reading', child: Text('Lendo')),
+                        const PopupMenuItem(
+                            value: 'unread', child: Text('Novos')),
+                        const PopupMenuItem(
+                            value: 'finished', child: Text('Lidos')),
+                        if (_category == BookCategory.comic) ...[
+                          const PopupMenuDivider(),
+                          PopupMenuItem(
+                            value: 'toggle_adult',
+                            child: Text(_showAdultComics
+                                ? 'Voltar para HQs padrão'
+                                : 'Subcategoria oculta (+18)'),
+                          ),
+                        ],
+                      ],
+                      child: Row(
+                        children: [
+                          Text(
+                            switch (_filter) {
+                              LibraryFilter.all => 'Todos',
+                              LibraryFilter.reading => 'Lendo',
+                              LibraryFilter.unread => 'Novos',
+                              LibraryFilter.finished => 'Lidos',
+                            },
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          const Icon(Icons.keyboard_arrow_down, size: 18),
+                        ],
+                      ),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      tooltip: prefs.stackSeries
+                          ? 'Desempilhar séries'
+                          : 'Empilhar séries',
+                      onPressed: () =>
+                          prefs.setStackSeries(!prefs.stackSeries),
+                      icon: Icon(
+                        Icons.layers_outlined,
+                        size: 20,
+                        color:
+                            prefs.stackSeries ? Colors.white : Colors.white38,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Ordenar',
+                      onPressed: () => setState(() {
+                        _sort = _sort == LibrarySort.recent
+                            ? LibrarySort.title
+                            : LibrarySort.recent;
+                      }),
+                      icon: Icon(
+                        _sort == LibrarySort.recent
+                            ? Icons.swap_vert
+                            : Icons.sort_by_alpha,
+                        size: 20,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Alternar visualização',
+                      onPressed: () => setState(() => _isGrid = !_isGrid),
+                      icon: Icon(
+                        _isGrid
+                            ? Icons.grid_view_rounded
+                            : Icons.view_list_rounded,
+                        size: 20,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: entries.isEmpty
+                    ? Center(
+                        child: Text(
+                          'Nenhum item em ${_categoryNoun(2)}',
+                          style: const TextStyle(color: Colors.white54),
+                        ),
+                      )
+                    : _isGrid
+                        ? CustomScrollView(
+                            slivers: [
+                              SliverPadding(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 16, vertical: 8),
+                                sliver: SliverGrid(
+                                  gridDelegate:
+                                      SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: crossAxisCount,
+                                    mainAxisSpacing: 16,
+                                    crossAxisSpacing: 12,
+                                    childAspectRatio: 0.62,
+                                  ),
+                                  delegate: SliverChildBuilderDelegate(
+                                    (ctx, i) {
+                                      final entry = entries[i];
+                                      final b = entry.primary;
+                                      return GestureDetector(
+                                        onTap: () {
+                                          if (entry.isSeriesStack) {
+                                            _showSeriesBottomSheet(entry);
+                                          } else {
+                                            widget.onOpenBook(b);
+                                          }
+                                        },
+                                        onLongPress: () => _showBookActions(b),
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Expanded(
+                                              child: entry.isSeriesStack
+                                                  ? _SeriesStackCover(
+                                                      entry: entry)
+                                                  : BookCoverWidget(book: b),
+                                            ),
+                                            const SizedBox(height: 6),
+                                            Row(
+                                              children: [
+                                                if (!entry.isSeriesStack &&
+                                                    b.isFinished) ...[
+                                                  const Icon(
+                                                    Icons.check,
+                                                    size: 13,
+                                                    color: Colors.greenAccent,
+                                                  ),
+                                                  const SizedBox(width: 4),
+                                                ],
+                                                Expanded(
+                                                  child: Text(
+                                                    entry.isSeriesStack
+                                                        ? '${entry.seriesName ?? b.title} (${entry.seriesBooks.length})'
+                                                        : b.statusLabel,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      fontSize: 12,
+                                                      color: b.isFinished
+                                                          ? Colors.white70
+                                                          : Colors.white54,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                    },
+                                    childCount: entries.length,
+                                  ),
+                                ),
+                              ),
+                              SliverToBoxAdapter(
+                                child: Padding(
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 20),
+                                  child: Center(
+                                    child: Text(
+                                      '${filtered.length} ${_categoryNoun(filtered.length)}',
+                                      style: const TextStyle(
+                                        color: Colors.white54,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          )
+                        : ListView.separated(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 8),
+                            itemCount: entries.length,
+                            separatorBuilder: (_, _) =>
+                                const SizedBox(height: 10),
+                            itemBuilder: (_, i) {
+                              final entry = entries[i];
+                              final b = entry.primary;
+                              return ListTile(
+                                contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 4),
+                                leading: SizedBox(
+                                  width: 48,
+                                  height: 68,
+                                  child: BookCoverWidget(
+                                      book: b, borderRadius: 4),
+                                ),
+                                title: Text(
+                                  entry.isSeriesStack
+                                      ? '${entry.seriesName ?? b.title} (${entry.seriesBooks.length} vols)'
+                                      : b.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                subtitle:
+                                    Text('${b.author} • ${b.statusLabel}'),
+                                trailing: entry.isSeriesStack
+                                    ? const Icon(Icons.layers_outlined,
+                                        size: 18)
+                                    : Text(
+                                        '${b.progressPercent}%',
+                                        style: const TextStyle(
+                                            color: Colors.white54),
+                                      ),
+                                onTap: () {
+                                  if (entry.isSeriesStack) {
+                                    _showSeriesBottomSheet(entry);
+                                  } else {
+                                    widget.onOpenBook(b);
+                                  }
+                                },
+                                onLongPress: () => _showBookActions(b),
+                              );
+                            },
+                          ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _SeriesStackCover extends StatelessWidget {
+  final _LibraryEntry entry;
+  const _SeriesStackCover({required this.entry});
+
+  @override
+  Widget build(BuildContext context) {
+    final top = entry.primary;
+    final second = entry.seriesBooks[1];
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned.fill(
+          top: 6,
+          left: 6,
+          right: -4,
+          bottom: -4,
+          child: Opacity(
+            opacity: 0.55,
+            child: BookCoverWidget(book: second, showGloss: false),
+          ),
+        ),
+        Positioned.fill(
+          child: Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(6),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.55),
+                  blurRadius: 10,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            child: BookCoverWidget(book: top),
+          ),
+        ),
+        Positioned(
+          top: 6,
+          right: 6,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.78),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: Colors.white24),
+            ),
+            child: Text(
+              '${entry.seriesBooks.length}',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _CategoryTabs extends StatelessWidget {
+  final BookCategory selected;
+  final ValueChanged<BookCategory> onChanged;
+  final VoidCallback onComicLongPress;
+
+  const _CategoryTabs({
+    required this.selected,
+    required this.onChanged,
+    required this.onComicLongPress,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1A1A1E),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        children: [
+          _buildItem(BookCategory.book, 'Livros'),
+          _buildItem(BookCategory.audiobook, 'Audiolivros'),
+          _buildItem(BookCategory.comic, 'HQs', onLongPress: onComicLongPress),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildItem(
+    BookCategory value,
+    String label, {
+    VoidCallback? onLongPress,
+  }) {
+    final active = selected == value;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => onChanged(value),
+        onLongPress: onLongPress,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          decoration: BoxDecoration(
+            color: active ? const Color(0xFF333338) : Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+              color: active ? Colors.white : Colors.white60,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
