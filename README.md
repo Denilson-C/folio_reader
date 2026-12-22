@@ -103,3 +103,7 @@ adb install build/app/outputs/flutter-apk/app-release.apk
 ```
 
 > **Permissão de Pastas Vigiadas (Android 11+):** Ao tocar em **Adicionar pasta** ou **Varrer agora** na Biblioteca, o Android solicitará a permissão **Acesso a todos os arquivos** para que o app possa ler arquivos `.epub`, `.pdf` e `.cbz` dentro de diretórios como `Documents/`.
+
+---
+
+Desenvolvido por **Denilson Conceição de Oliveira** — [LinkedIn](https://www.linkedin.com/in/denilson-co)
