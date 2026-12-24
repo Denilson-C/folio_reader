@@ -8,6 +8,7 @@ import '../models/book.dart';
 import 'comic_service.dart';
 import 'database_service.dart';
 import 'epub_service.dart';
+import 'path_classifier.dart';
 import 'pdf_native_service.dart';
 import 'preferences_service.dart';
 
@@ -79,7 +80,12 @@ class ImportService {
         if (format == null) continue;
         final baseTitle = p.basenameWithoutExtension(name).toLowerCase();
         if (existingNames.contains('$baseTitle::${format.name}')) continue;
-        final book = await _importSingleFile(entity.path, name, format);
+        final book = await _importSingleFile(
+          entity.path,
+          name,
+          format,
+          rootPath: dirPath,
+        );
         if (book != null) {
           imported.add(book);
           existingNames.add('${book.title.toLowerCase()}::${format.name}');
@@ -111,8 +117,9 @@ class ImportService {
   Future<Book?> _importSingleFile(
     String sourcePath,
     String fileName,
-    BookFormat format,
-  ) async {
+    BookFormat format, {
+    String? rootPath,
+  }) async {
     final docsDir = await getApplicationDocumentsDirectory();
     final booksDir = Directory(p.join(docsDir.path, 'library_files'));
     final coversDir = Directory(p.join(docsDir.path, 'covers'));
@@ -158,6 +165,9 @@ class ImportService {
       // Keep fallback title/cover if metadata parsing fails.
     }
 
+    // +18 e série vêm das pastas do arquivo; título é o fallback da série.
+    final classification = classifyPath(sourcePath, rootPath: rootPath);
+
     final book = Book(
       id: id,
       title: title,
@@ -169,7 +179,8 @@ class ImportService {
       totalPages: totalPages,
       addedAt: DateTime.now(),
       fileSize: await copied.length(),
-      seriesName: inferSeriesName(title),
+      isAdult: classification.isAdult,
+      seriesName: classification.seriesName ?? inferSeriesName(title),
     );
     await DatabaseService.instance.upsertBook(book);
     return book;

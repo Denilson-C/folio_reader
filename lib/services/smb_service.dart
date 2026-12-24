@@ -16,6 +16,8 @@ import '../models/book.dart';
 import 'comic_service.dart';
 import 'database_service.dart';
 import 'epub_service.dart';
+import 'import_service.dart';
+import 'path_classifier.dart';
 import 'pdf_native_service.dart';
 import 'preferences_service.dart';
 
@@ -413,6 +415,9 @@ class SmbService {
       if (File(coverPath).existsSync()) finalCover = coverPath;
     }
 
+    // +18 e série vêm das pastas no NAS (smbPath); título é o fallback.
+    final classification = classifyPath(smbPath ?? originalName);
+
     final book = Book(
       id: id,
       title: title,
@@ -426,6 +431,9 @@ class SmbService {
       totalPages: totalPages,
       addedAt: DateTime.now(),
       fileSize: await localFile.length(),
+      isAdult: classification.isAdult,
+      seriesName:
+          classification.seriesName ?? ImportService.inferSeriesName(title),
     );
     await DatabaseService.instance.upsertBook(book);
     return book;
