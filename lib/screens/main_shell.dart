@@ -1,8 +1,10 @@
+import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/book.dart';
 import '../services/audio_player_service.dart';
 import '../services/database_service.dart';
+import '../services/google_drive_service.dart';
 import '../services/import_service.dart';
 import '../services/preferences_service.dart';
 import '../services/smb_service.dart';
@@ -34,6 +36,17 @@ class _MainShellState extends State<MainShell> {
     super.initState();
     _reloadData();
     _scanWatchedOnLaunch();
+    _syncDriveOnLaunch();
+  }
+
+  Future<void> _syncDriveOnLaunch() async {
+    final drive = GoogleDriveService.instance;
+    if (!drive.isSignedIn) return;
+    final res = await drive.syncAll();
+    if (!res.hasError &&
+        (res.indexedBooks > 0 || res.updatedProgressCount > 0)) {
+      await _reloadData();
+    }
   }
 
   Future<void> _scanWatchedOnLaunch() async {
@@ -72,15 +85,56 @@ class _MainShellState extends State<MainShell> {
   }
 
   Future<void> _openBook(Book book) async {
-    if (book.category == BookCategory.audiobook) {
+    var target = book;
+    final missingLocal =
+        target.isCloudOnly || !File(target.localPath).existsSync();
+    if (missingLocal) {
+      if (target.driveFileId == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Arquivo local não encontrado.')),
+          );
+        }
+        return;
+      }
+      if (!mounted) return;
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => const AlertDialog(
+          content: Row(
+            children: [
+              CircularProgressIndicator(),
+              SizedBox(width: 16),
+              Expanded(child: Text('Baixando do Google Drive...')),
+            ],
+          ),
+        ),
+      );
+      final downloaded = await GoogleDriveService.instance.downloadBook(target);
+      if (mounted) Navigator.of(context, rootNavigator: true).pop();
+      if (downloaded == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Falha ao baixar arquivo do Drive.')),
+          );
+        }
+        return;
+      }
+      target = downloaded;
+      await _reloadData();
+    }
+
+    if (!mounted) return;
+    if (target.category == BookCategory.audiobook) {
       await Navigator.push(
         context,
-        MaterialPageRoute(builder: (_) => AudiobookPlayerScreen(book: book)),
+        MaterialPageRoute(builder: (_) => AudiobookPlayerScreen(book: target)),
       );
     } else {
       await Navigator.push(
         context,
-        MaterialPageRoute(builder: (_) => BookReaderScreen(book: book)),
+        MaterialPageRoute(builder: (_) => BookReaderScreen(book: target)),
       );
     }
     await _reloadData();

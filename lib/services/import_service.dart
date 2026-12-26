@@ -108,6 +108,13 @@ class ImportService {
     return imported;
   }
 
+  Future<Book?> importFile(String path) async {
+    final fileName = p.basename(path);
+    final format = BookFormatX.fromExtension(p.extension(path));
+    if (format == null) return null;
+    return _importSingleFile(path, fileName, format);
+  }
+
   Future<Book?> _importSingleFile(
     String sourcePath,
     String fileName,

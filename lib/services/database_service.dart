@@ -18,7 +18,7 @@ class DatabaseService {
     final dbPath = p.join(docsDir.path, 'folio_reader.db');
     _db = await openDatabase(
       dbPath,
-      version: 2,
+      version: 3,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE books (
@@ -31,10 +31,12 @@ class DatabaseService {
             coverPath TEXT,
             smbServerId TEXT,
             smbPath TEXT,
+            driveFileId TEXT,
             totalPages INTEGER DEFAULT 1,
             currentPage INTEGER DEFAULT 0,
             audioDurationMs INTEGER DEFAULT 0,
             audioPositionMs INTEGER DEFAULT 0,
+            readingSeconds INTEGER DEFAULT 0,
             addedAt INTEGER NOT NULL,
             lastReadAt INTEGER,
             isFinished INTEGER DEFAULT 0,
@@ -84,6 +86,14 @@ class DatabaseService {
           );
           await db.execute(
             'ALTER TABLE books ADD COLUMN seriesName TEXT',
+          );
+        }
+        if (oldVersion < 3) {
+          await db.execute(
+            'ALTER TABLE books ADD COLUMN driveFileId TEXT',
+          );
+          await db.execute(
+            'ALTER TABLE books ADD COLUMN readingSeconds INTEGER DEFAULT 0',
           );
         }
       },
@@ -137,6 +147,14 @@ class DatabaseService {
     final db = await database;
     await db.delete('books', where: 'id = ?', whereArgs: [id]);
     await db.delete('highlights', where: 'bookId = ?', whereArgs: [id]);
+  }
+
+  Future<void> deleteBooks(List<String> ids) async {
+    if (ids.isEmpty) return;
+    final db = await database;
+    final placeholders = List.filled(ids.length, '?').join(',');
+    await db.delete('books', where: 'id IN ($placeholders)', whereArgs: ids);
+    await db.delete('highlights', where: 'bookId IN ($placeholders)', whereArgs: ids);
   }
 
   Future<void> addHighlight(HighlightNote highlight) async {

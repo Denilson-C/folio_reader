@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/book.dart';
 import '../services/database_service.dart';
+import '../services/google_drive_service.dart';
 import '../services/import_service.dart';
 import '../services/preferences_service.dart';
 import '../services/smb_service.dart';
@@ -54,6 +55,114 @@ class _LibraryScreenState extends State<LibraryScreen> {
   LibrarySort _sort = LibrarySort.recent;
   bool _isGrid = true;
   bool _showAdultComics = false;
+  bool _selectionMode = false;
+  final Set<String> _selectedIds = <String>{};
+
+  void _toggleEntrySelection(_LibraryEntry entry) {
+    setState(() {
+      _selectionMode = true;
+      final ids = entry.seriesBooks.map((b) => b.id).toList();
+      final allSelected = ids.every(_selectedIds.contains);
+      if (allSelected) {
+        _selectedIds.removeAll(ids);
+        if (_selectedIds.isEmpty) _selectionMode = false;
+      } else {
+        _selectedIds.addAll(ids);
+      }
+    });
+  }
+
+  void _exitSelectionMode() {
+    setState(() {
+      _selectionMode = false;
+      _selectedIds.clear();
+    });
+  }
+
+  Future<void> _downloadSingleBook(Book book) async {
+    if (book.driveFileId == null) return;
+    final res = await GoogleDriveService.instance.downloadBook(book);
+    if (!mounted) return;
+    widget.onLibraryChanged();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          res != null
+              ? '"${book.title}" baixado para leitura offline.'
+              : 'Falha ao baixar "${book.title}".',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _bulkDownloadSelected() async {
+    final targets = widget.books
+        .where((b) => _selectedIds.contains(b.id) && b.isCloudOnly && b.driveFileId != null)
+        .toList();
+    if (targets.isEmpty) return;
+    var okCount = 0;
+    for (final b in targets) {
+      final res = await GoogleDriveService.instance.downloadBook(b);
+      if (res != null) okCount++;
+    }
+    if (!mounted) return;
+    widget.onLibraryChanged();
+    _exitSelectionMode();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('$okCount de ${targets.length} item(ns) baixado(s).')),
+    );
+  }
+
+  Future<void> _bulkToggleFinished(bool finished) async {
+    final targets = widget.books.where((b) => _selectedIds.contains(b.id)).toList();
+    for (final b in targets) {
+      await DatabaseService.instance.upsertBook(
+        b.copyWith(isFinished: finished, lastReadAt: DateTime.now()),
+      );
+    }
+    GoogleDriveService.instance.syncProgressOnly();
+    if (!mounted) return;
+    widget.onLibraryChanged();
+    _exitSelectionMode();
+  }
+
+  Future<void> _bulkDeleteSelected() async {
+    final targets = widget.books.where((b) => _selectedIds.contains(b.id)).toList();
+    if (targets.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Excluir selecionados'),
+        content: Text(
+          'Deseja remover ${targets.length} item(ns) da biblioteca local?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Excluir'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    await DatabaseService.instance.deleteBooks(targets.map((b) => b.id).toList());
+    for (final b in targets) {
+      if (b.localPath.isNotEmpty) {
+        try {
+          final f = File(b.localPath);
+          if (await f.exists()) await f.delete();
+        } catch (_) {}
+      }
+    }
+    if (!mounted) return;
+    widget.onLibraryChanged();
+    _exitSelectionMode();
+  }
 
   List<Book> get _filteredBooks {
     var list = widget.books.where((b) => b.category == _category).toList();
@@ -466,6 +575,27 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                 color: Colors.white54,
                               ),
                             ),
+                            if (vol.isCloudOnly)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: SizedBox(
+                                  width: double.infinity,
+                                  height: 26,
+                                  child: OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 6),
+                                      textStyle: const TextStyle(fontSize: 11),
+                                    ),
+                                    onPressed: () {
+                                      Navigator.pop(ctx);
+                                      _downloadSingleBook(vol);
+                                    },
+                                    icon: const Icon(Icons.download, size: 13),
+                                    label: const Text('Baixar'),
+                                  ),
+                                ),
+                              ),
                           ],
                         ),
                       ),
@@ -727,6 +857,25 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     ),
                     const Spacer(),
                     IconButton(
+                      tooltip: _selectionMode
+                          ? 'Cancelar seleção'
+                          : 'Seleção múltipla',
+                      onPressed: () {
+                        if (_selectionMode) {
+                          _exitSelectionMode();
+                        } else {
+                          setState(() => _selectionMode = true);
+                        }
+                      },
+                      icon: Icon(
+                        _selectionMode
+                            ? Icons.close
+                            : Icons.checklist_rounded,
+                        size: 20,
+                        color: _selectionMode ? Colors.amberAccent : null,
+                      ),
+                    ),
+                    IconButton(
                       tooltip: prefs.stackSeries
                           ? 'Desempilhar séries'
                           : 'Empilhar séries',
@@ -766,6 +915,63 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   ],
                 ),
               ),
+              if (_selectionMode)
+                Container(
+                  margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF1C1C22),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.white12),
+                  ),
+                  child: Row(
+                    children: [
+                      Text(
+                        '${_selectedIds.length} selecionado(s)',
+                        style: const TextStyle(
+                            fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
+                      const Spacer(),
+                      IconButton(
+                        tooltip: 'Selecionar tudo',
+                        icon: const Icon(Icons.select_all, size: 20),
+                        onPressed: () {
+                          setState(() {
+                            if (_selectedIds.length == filtered.length) {
+                              _selectedIds.clear();
+                            } else {
+                              _selectedIds
+                                  .addAll(filtered.map((b) => b.id));
+                            }
+                          });
+                        },
+                      ),
+                      IconButton(
+                        tooltip: 'Baixar selecionados',
+                        icon: const Icon(Icons.download_outlined, size: 20),
+                        onPressed: _selectedIds.isEmpty
+                            ? null
+                            : _bulkDownloadSelected,
+                      ),
+                      IconButton(
+                        tooltip: 'Marcar como lido',
+                        icon: const Icon(Icons.done_all, size: 20),
+                        onPressed: _selectedIds.isEmpty
+                            ? null
+                            : () => _bulkToggleFinished(true),
+                      ),
+                      IconButton(
+                        tooltip: 'Excluir selecionados',
+                        icon: const Icon(Icons.delete_outline,
+                            size: 20, color: Colors.redAccent),
+                        onPressed: _selectedIds.isEmpty
+                            ? null
+                            : _bulkDeleteSelected,
+                      ),
+                    ],
+                  ),
+                ),
               Expanded(
                 child: entries.isEmpty
                     ? Center(
@@ -914,26 +1120,54 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Widget _buildGridItem(_LibraryEntry entry) {
     final b = entry.primary;
     final finished = entry.isAllFinished;
+    final isSelected = _selectionMode &&
+        entry.seriesBooks.every((book) => _selectedIds.contains(book.id));
+    final hasCloudOnly = entry.seriesBooks.any((book) => book.isCloudOnly);
+
     return GestureDetector(
       onTap: () {
+        if (_selectionMode) {
+          _toggleEntrySelection(entry);
+          return;
+        }
         if (entry.isSeriesStack) {
           _showSeriesBottomSheet(entry);
         } else {
           widget.onOpenBook(b);
         }
       },
-      onLongPress: () => _showBookActions(b),
+      onLongPress: () => _toggleEntrySelection(entry),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
-            child: entry.isSeriesStack
-                ? _SeriesStackCover(entry: entry, grayscale: finished)
-                : BookCoverWidget(
-                    book: b,
-                    grayscale: finished,
-                    showFinishedTick: finished,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                entry.isSeriesStack
+                    ? _SeriesStackCover(entry: entry, grayscale: finished)
+                    : BookCoverWidget(
+                        book: b,
+                        grayscale: finished,
+                        showFinishedTick: finished,
+                      ),
+                if (isSelected)
+                  Container(
+                    decoration: BoxDecoration(
+                      color: Colors.blueAccent.withValues(alpha: 0.28),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: Colors.blueAccent, width: 2.5),
+                    ),
+                    alignment: Alignment.topLeft,
+                    padding: const EdgeInsets.all(6),
+                    child: const Icon(
+                      Icons.check_circle,
+                      color: Colors.white,
+                      size: 22,
+                    ),
                   ),
+              ],
+            ),
           ),
           const SizedBox(height: 6),
           Row(
@@ -959,6 +1193,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   ),
                 ),
               ),
+              if (!entry.isSeriesStack && hasCloudOnly && !_selectionMode)
+                InkWell(
+                  onTap: () => _downloadSingleBook(b),
+                  borderRadius: BorderRadius.circular(12),
+                  child: const Padding(
+                    padding: EdgeInsets.all(2),
+                    child: Icon(
+                      Icons.download_for_offline_outlined,
+                      size: 16,
+                      color: Colors.lightBlueAccent,
+                    ),
+                  ),
+                ),
             ],
           ),
         ],
@@ -969,9 +1216,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Widget _buildListItem(_LibraryEntry entry) {
     final b = entry.primary;
     final finished = entry.isAllFinished;
+    final isSelected = _selectionMode &&
+        entry.seriesBooks.every((book) => _selectedIds.contains(book.id));
+
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: ListTile(
+        selected: isSelected,
+        selectedTileColor: Colors.blueAccent.withValues(alpha: 0.14),
         contentPadding:
             const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
         leading: SizedBox(
@@ -993,22 +1245,39 @@ class _LibraryScreenState extends State<LibraryScreen> {
           style: TextStyle(color: finished ? Colors.white60 : Colors.white),
         ),
         subtitle: Text('${b.author} • ${b.statusLabel}'),
-        trailing: finished
-            ? const Icon(Icons.check_circle, color: Colors.white70, size: 20)
-            : (entry.isSeriesStack
-                ? const Icon(Icons.layers_outlined, size: 18)
-                : Text(
-                    '${b.progressPercent}%',
-                    style: const TextStyle(color: Colors.white54),
-                  )),
+        trailing: _selectionMode
+            ? Icon(
+                isSelected ? Icons.check_circle : Icons.radio_button_unchecked,
+                color: isSelected ? Colors.blueAccent : Colors.white38,
+              )
+            : (b.isCloudOnly && !entry.isSeriesStack
+                ? IconButton(
+                    tooltip: 'Baixar do Drive',
+                    icon: const Icon(Icons.download_for_offline_outlined,
+                        color: Colors.lightBlueAccent),
+                    onPressed: () => _downloadSingleBook(b),
+                  )
+                : (finished
+                    ? const Icon(Icons.check_circle,
+                        color: Colors.white70, size: 20)
+                    : (entry.isSeriesStack
+                        ? const Icon(Icons.layers_outlined, size: 18)
+                        : Text(
+                            '${b.progressPercent}%',
+                            style: const TextStyle(color: Colors.white54),
+                          )))),
         onTap: () {
+          if (_selectionMode) {
+            _toggleEntrySelection(entry);
+            return;
+          }
           if (entry.isSeriesStack) {
             _showSeriesBottomSheet(entry);
           } else {
             widget.onOpenBook(b);
           }
         },
-        onLongPress: () => _showBookActions(b),
+        onLongPress: () => _toggleEntrySelection(entry),
       ),
     );
   }

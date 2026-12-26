@@ -54,10 +54,12 @@ class Book {
   final String? coverPath;
   final String? smbServerId;
   final String? smbPath;
+  final String? driveFileId;
   final int totalPages;
   final int currentPage;
   final int audioDurationMs;
   final int audioPositionMs;
+  final int readingSeconds;
   final DateTime addedAt;
   final DateTime? lastReadAt;
   final bool isFinished;
@@ -75,10 +77,12 @@ class Book {
     this.coverPath,
     this.smbServerId,
     this.smbPath,
+    this.driveFileId,
     this.totalPages = 1,
     this.currentPage = 0,
     this.audioDurationMs = 0,
     this.audioPositionMs = 0,
+    this.readingSeconds = 0,
     required this.addedAt,
     this.lastReadAt,
     this.isFinished = false,
@@ -109,16 +113,32 @@ class Book {
     return 'Pág. ${currentPage + 1}';
   }
 
+  bool get isCloudOnly => localPath.isEmpty;
+
+  /// Normalized filename key (strips leading `<digits>_` timestamp prefix)
+  /// so progress matches across devices even when local filenames differ.
+  static String normalizeSyncKey(String pathOrName) {
+    final base = pathOrName.split(RegExp(r'[/\\]')).last.trim().toLowerCase();
+    return base.replaceFirst(RegExp(r'^\d+_'), '');
+  }
+
+  String get syncKey =>
+      driveFileId ?? (localPath.isNotEmpty ? normalizeSyncKey(localPath) : id);
+
   Book copyWith({
     String? title,
     String? author,
+    BookCategory? category,
+    String? localPath,
     String? coverPath,
     String? smbServerId,
     String? smbPath,
+    String? driveFileId,
     int? totalPages,
     int? currentPage,
     int? audioDurationMs,
     int? audioPositionMs,
+    int? readingSeconds,
     DateTime? lastReadAt,
     bool? isFinished,
     int? fileSize,
@@ -129,16 +149,18 @@ class Book {
       id: id,
       title: title ?? this.title,
       author: author ?? this.author,
-      category: category,
+      category: category ?? this.category,
       format: format,
-      localPath: localPath,
+      localPath: localPath ?? this.localPath,
       coverPath: coverPath ?? this.coverPath,
       smbServerId: smbServerId ?? this.smbServerId,
       smbPath: smbPath ?? this.smbPath,
+      driveFileId: driveFileId ?? this.driveFileId,
       totalPages: totalPages ?? this.totalPages,
       currentPage: currentPage ?? this.currentPage,
       audioDurationMs: audioDurationMs ?? this.audioDurationMs,
       audioPositionMs: audioPositionMs ?? this.audioPositionMs,
+      readingSeconds: readingSeconds ?? this.readingSeconds,
       addedAt: addedAt,
       lastReadAt: lastReadAt ?? this.lastReadAt,
       isFinished: isFinished ?? this.isFinished,
@@ -158,10 +180,12 @@ class Book {
         'coverPath': coverPath,
         'smbServerId': smbServerId,
         'smbPath': smbPath,
+        'driveFileId': driveFileId,
         'totalPages': totalPages,
         'currentPage': currentPage,
         'audioDurationMs': audioDurationMs,
         'audioPositionMs': audioPositionMs,
+        'readingSeconds': readingSeconds,
         'addedAt': addedAt.millisecondsSinceEpoch,
         'lastReadAt': lastReadAt?.millisecondsSinceEpoch,
         'isFinished': isFinished ? 1 : 0,
@@ -183,14 +207,16 @@ class Book {
         (e) => e.name == map['format'],
         orElse: () => BookFormat.epub,
       ),
-      localPath: map['localPath'] as String,
+      localPath: (map['localPath'] as String?) ?? '',
       coverPath: map['coverPath'] as String?,
       smbServerId: map['smbServerId'] as String?,
       smbPath: map['smbPath'] as String?,
+      driveFileId: map['driveFileId'] as String?,
       totalPages: (map['totalPages'] as int?) ?? 1,
       currentPage: (map['currentPage'] as int?) ?? 0,
       audioDurationMs: (map['audioDurationMs'] as int?) ?? 0,
       audioPositionMs: (map['audioPositionMs'] as int?) ?? 0,
+      readingSeconds: (map['readingSeconds'] as int?) ?? 0,
       addedAt: DateTime.fromMillisecondsSinceEpoch((map['addedAt'] as int?) ?? 0),
       lastReadAt: map['lastReadAt'] != null
           ? DateTime.fromMillisecondsSinceEpoch(map['lastReadAt'] as int)

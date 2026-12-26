@@ -2,7 +2,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/book.dart';
 import '../services/audio_player_service.dart';
+import '../services/google_drive_service.dart';
 import '../widgets/book_cover_widget.dart';
+import 'book_completion_screen.dart';
 
 /// Full-screen audiobook player supporting MP3 and M4B with speed and sleep timer.
 class AudiobookPlayerScreen extends StatefulWidget {
@@ -15,11 +17,37 @@ class AudiobookPlayerScreen extends StatefulWidget {
 
 class _AudiobookPlayerScreenState extends State<AudiobookPlayerScreen> {
   final _audio = AudioPlayerService.instance;
+  bool _completionShown = false;
 
   @override
   void initState() {
     super.initState();
+    _audio.addListener(_checkCompletion);
     _audio.openBook(widget.book, autoPlay: true);
+  }
+
+  @override
+  void dispose() {
+    _audio.removeListener(_checkCompletion);
+    GoogleDriveService.instance.syncProgressOnly();
+    super.dispose();
+  }
+
+  Future<void> _checkCompletion() async {
+    final book = _audio.currentBook;
+    if (_completionShown || book == null || book.id != widget.book.id) return;
+    if (book.isFinished && !widget.book.isFinished && mounted) {
+      _completionShown = true;
+      final exitToLibrary = await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => BookCompletionScreen(book: book),
+        ),
+      );
+      if (exitToLibrary == true && mounted) {
+        Navigator.pop(context);
+      }
+    }
   }
 
   String _fmt(Duration d) {

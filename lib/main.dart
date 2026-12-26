@@ -1,11 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'screens/main_shell.dart';
+import 'services/google_drive_service.dart';
 import 'services/preferences_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await PreferencesService.instance.init();
+  await GoogleDriveService.instance.init();
   runApp(const FolioReaderApp());
 }
 

@@ -6,8 +6,8 @@ import 'package:path_provider/path_provider.dart';
 
 import '../models/book.dart';
 import '../services/database_service.dart';
+import '../services/google_drive_service.dart';
 import '../services/preferences_service.dart';
-import '../services/smb_service.dart';
 import 'smb_servers_screen.dart';
 
 /// Profile & Settings tab ("Você"): heatmap, achievements, reading goals, NAS SMB sync, and backup.
@@ -92,39 +92,63 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _syncNow() async {
-    final servers = await DatabaseService.instance.getSmbServers();
-    if (servers.isEmpty) {
-      if (!mounted) return;
-      await Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => SmbServersScreen(onLibraryChanged: widget.onDataChanged),
-        ),
-      );
-      return;
+    final drive = GoogleDriveService.instance;
+    if (!drive.isSignedIn) {
+      final account = await drive.signIn();
+      if (account == null) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              drive.lastError != null
+                  ? 'Falha ao conectar Google Drive: ${drive.lastError}'
+                  : 'Login no Google Drive cancelado.',
+            ),
+          ),
+        );
+        return;
+      }
     }
 
     setState(() => _syncing = true);
-    try {
-      final results = <String>[];
-      for (final s in servers) {
-        final res = await SmbService.instance.syncWithServer(s);
-        results.add('${s.name}: ${res.message}');
-      }
-      widget.onDataChanged();
+    final res = await drive.syncAll();
+    if (!mounted) return;
+    setState(() => _syncing = false);
+    widget.onDataChanged();
+
+    if (res.hasError) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Erro na sincronização: ${res.error}')),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Drive sincronizado: ${res.indexedBooks} novo(s) na estante, '
+            '${res.updatedProgressCount} progresso(s) atualizado(s).',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _toggleGoogleDrive() async {
+    final drive = GoogleDriveService.instance;
+    if (drive.isSignedIn) {
+      await drive.signOut();
+      if (mounted) setState(() {});
+    } else {
+      final user = await drive.signIn();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(results.join('\n'))),
-        );
+        setState(() {});
+        if (user != null) {
+          await _syncNow();
+        } else if (drive.lastError != null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Erro ao conectar: ${drive.lastError}')),
+          );
+        }
       }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Erro na sincronização: $e')),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _syncing = false);
     }
   }
 
@@ -308,12 +332,25 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ),
                   const Divider(height: 1, indent: 56, color: Colors.white10),
                   _RowTile(
+                    color: const Color(0xFF4285F4),
+                    icon: Icons.add_to_drive,
+                    title: 'Google Drive',
+                    trailingText: GoogleDriveService.instance.isSignedIn
+                        ? (GoogleDriveService.instance.currentUser?.email ??
+                            'Conectado')
+                        : 'Conectar',
+                    onTap: _syncing ? null : _toggleGoogleDrive,
+                  ),
+                  const Divider(height: 1, indent: 56, color: Colors.white10),
+                  _RowTile(
                     color: const Color(0xFF1E90FF),
                     icon: Icons.cloud_sync_outlined,
                     title: 'Sincronizar',
                     trailingText: _syncing
                         ? 'Sincronizando...'
-                        : (prefs.lastSyncAt != null ? 'Ativo' : 'Desligado'),
+                        : (GoogleDriveService.instance.isSignedIn
+                            ? (prefs.lastSyncAt != null ? 'Ativo' : 'Pronto')
+                            : 'Desconectado'),
                     onTap: _syncing ? null : _syncNow,
                   ),
                   const Divider(height: 1, indent: 56, color: Colors.white10),

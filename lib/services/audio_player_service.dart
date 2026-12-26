@@ -4,6 +4,7 @@ import 'package:just_audio/just_audio.dart';
 
 import '../models/book.dart';
 import 'database_service.dart';
+import 'google_drive_service.dart';
 
 /// Shared audiobook playback service with automatic progress & reading-time persistence.
 class AudioPlayerService extends ChangeNotifier {
@@ -129,9 +130,11 @@ class AudioPlayerService extends ChangeNotifier {
     if (book == null) return;
     final durMs =
         duration.inMilliseconds > 0 ? duration.inMilliseconds : book.audioDurationMs;
+    final extraSec = isPlaying ? 10 : 0;
     final updated = book.copyWith(
       audioDurationMs: durMs,
       audioPositionMs: position.inMilliseconds,
+      readingSeconds: book.readingSeconds + extraSec,
       lastReadAt: DateTime.now(),
     );
     currentBook = updated;
@@ -148,6 +151,7 @@ class AudioPlayerService extends ChangeNotifier {
     );
     currentBook = updated;
     await DatabaseService.instance.upsertBook(updated);
+    GoogleDriveService.instance.syncProgressOnly();
     notifyListeners();
   }
 }

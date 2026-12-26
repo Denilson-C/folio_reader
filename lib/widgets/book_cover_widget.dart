@@ -63,6 +63,24 @@ class BookCoverWidget extends StatelessWidget {
                 ),
               ),
             ),
+          if (book.isCloudOnly && !showFinishedTick)
+            Positioned(
+              right: 6,
+              top: 6,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.72),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.white30, width: 1),
+                ),
+                child: const Icon(
+                  Icons.cloud_download_outlined,
+                  color: Colors.white,
+                  size: 14,
+                ),
+              ),
+            ),
           if (showFinishedTick)
             Positioned(
               right: 6,

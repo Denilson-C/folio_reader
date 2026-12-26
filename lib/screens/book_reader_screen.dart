@@ -5,7 +5,9 @@ import 'package:flutter/services.dart';
 import '../models/book.dart';
 import '../services/comic_service.dart';
 import '../services/database_service.dart';
+import '../services/google_drive_service.dart';
 import '../services/epub_service.dart';
+import 'book_completion_screen.dart';
 import '../services/pdf_native_service.dart';
 import '../services/preferences_service.dart';
 import '../widgets/page_curl_view.dart';
@@ -56,13 +58,34 @@ class _BookReaderScreenState extends State<BookReaderScreen> {
   void dispose() {
     _readingTimer?.cancel();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    GoogleDriveService.instance.syncProgressOnly();
     super.dispose();
   }
+
+  bool _completionShown = false;
 
   void _startReadingTracker() {
     _readingTimer = Timer.periodic(const Duration(seconds: 15), (_) async {
       await DatabaseService.instance.addReadingSeconds(15);
+      _book = _book.copyWith(readingSeconds: _book.readingSeconds + 15);
+      await DatabaseService.instance.upsertBook(_book);
     });
+  }
+
+  Future<void> _showCompletionScreen() async {
+    if (_completionShown || !mounted) return;
+    _completionShown = true;
+    await GoogleDriveService.instance.syncProgressOnly();
+    if (!mounted) return;
+    final exitToLibrary = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => BookCompletionScreen(book: _book),
+      ),
+    );
+    if (exitToLibrary == true && mounted) {
+      Navigator.pop(context);
+    }
   }
 
   Future<void> _initReader() async {
@@ -123,10 +146,14 @@ class _BookReaderScreenState extends State<BookReaderScreen> {
       currentPage: clamped,
       totalPages: total,
       lastReadAt: DateTime.now(),
-      isFinished: clamped >= total - 1,
+      isFinished: _book.isFinished || clamped >= total - 1,
     );
     _book = updated;
     await DatabaseService.instance.upsertBook(updated);
+
+    if (clamped >= total - 1 && !_completionShown) {
+      await _showCompletionScreen();
+    }
   }
 
   Future<void> _preloadPdf(int page) async {
