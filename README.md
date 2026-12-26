@@ -1,8 +1,14 @@
 # Folio Reader
 
-Aplicativo de leitura multi-formato para **Android** (tablets e celulares) desenvolvido em **Flutter**, com foco em experiência editorial minimalista, animação de virada de página 3D, leitura em folha dupla na horizontal e sincronização direta com servidores **NAS via SMB** — sem paywall, sem anúncios e 100% offline-first.
+Aplicativo de leitura multi-formato para **Android** (tablets e celulares) desenvolvido em **Flutter**, com foco em experiência editorial minimalista, animação de virada de página 3D, leitura em folha dupla na horizontal e sincronização com **Google Drive** (e com servidores **NAS via SMB**), classificação por pastas, capas de CBZ, seleção múltipla e tela de conclusão — sem paywall e sem anúncios.
 
 ---
+
+## 📱 Screenshots  
+
+<p align="center">   <img src="docs/screenshots/biblioteca-hqs.jpg" alt="Biblioteca de HQs" width="300"> </p>  <p align="center">   <img src="docs/screenshots/tablet-inicio.jpg" alt="Tela inicial no tablet" width="700"> </p>  <p align="center">   <img src="docs/screenshots/tablet-concluida.jpg" alt="Tela de conclusão no tablet" width="700"> </p>  
+
+---  
 
 ## Recursos Principais
 
@@ -30,8 +36,8 @@ Aplicativo de leitura multi-formato para **Android** (tablets e celulares) desen
   - **Borda direita, canto inferior esquerdo e barra inferior:** avança uma página (permite avançar usando apenas a mão esquerda).
   - **Centro:** exibe/oculta o menu de leitura (slider de páginas, grifos, aparência e tema de papel Escuro/Sépia/Claro).
 
-### 4. Integração NAS via SMB (`smb_connect`)
-- Conexão com servidores SMB na rede local (suporta usuário/senha, `DOMINIO\usuario`, fallback para `WORKGROUP` e modo convidado/anônimo).
+### 4. Sincronização com Google Drive e NAS via SMB (`smb_connect`)
+- **Google Drive:** sincronização com o Google Drive, além da conexão com servidores SMB na rede local (suporta usuário/senha, `DOMINIO\usuario`, fallback para `WORKGROUP` e modo convidado/anônimo).
 - Senhas armazenadas de forma criptografada com `flutter_secure_storage`.
 - Navegador de pastas compartilhadas para download offline e marcação de **múltiplas pastas vigiadas** no NAS.
 - **Sincronização bidirecional:** gera e mescla o arquivo `folio_reader_sync.json` diretamente no compartilhamento SMB com progresso de leitura, grifos/cadernos e registro de minutos lidos.
