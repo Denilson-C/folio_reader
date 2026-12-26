@@ -56,7 +56,40 @@ class _LibraryScreenState extends State<LibraryScreen> {
   bool _isGrid = true;
   bool _showAdultComics = false;
   bool _selectionMode = false;
+  bool _syncingDrive = false;
   final Set<String> _selectedIds = <String>{};
+
+  Future<void> _syncDriveFromLibrary() async {
+    if (_syncingDrive) return;
+    final drive = GoogleDriveService.instance;
+    if (!drive.isSignedIn) {
+      final account = await drive.signIn();
+      if (account == null) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Conecte sua conta do Google Drive para sincronizar.'),
+          ),
+        );
+        return;
+      }
+    }
+    setState(() => _syncingDrive = true);
+    final res = await drive.syncAll();
+    if (!mounted) return;
+    setState(() => _syncingDrive = false);
+    widget.onLibraryChanged();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          res.hasError
+              ? 'Erro na sincronização: ${res.error}'
+              : 'Biblioteca atualizada (${res.indexedBooks} novo(s), '
+                  '${res.updatedProgressCount} progresso(s)).',
+        ),
+      ),
+    );
+  }
 
   void _toggleEntrySelection(_LibraryEntry entry) {
     setState(() {
@@ -775,6 +808,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       ),
                     ],
                     const Spacer(),
+                    IconButton(
+                      tooltip: 'Atualizar / Sincronizar Drive',
+                      onPressed: _syncingDrive ? null : _syncDriveFromLibrary,
+                      icon: _syncingDrive
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.sync, size: 22),
+                    ),
+                    const SizedBox(width: 6),
                     Material(
                       color: Colors.white,
                       shape: const CircleBorder(),

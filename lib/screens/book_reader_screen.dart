@@ -54,10 +54,13 @@ class _BookReaderScreenState extends State<BookReaderScreen> {
     _startReadingTracker();
   }
 
+  final Set<int> _loadingComicPages = <int>{};
+
   @override
   void dispose() {
     _readingTimer?.cancel();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    ComicService.instance.closeCache();
     GoogleDriveService.instance.syncProgressOnly();
     super.dispose();
   }
@@ -169,11 +172,16 @@ class _BookReaderScreenState extends State<BookReaderScreen> {
   }
 
   Future<void> _preloadComic(int page) async {
-    for (final idx in [page, page + 1, page - 1]) {
+    for (final idx in [page, page + 1, page + 2, page - 1]) {
       if (idx < 0 || idx >= _comicEntries.length) continue;
-      if (_comicMemoryPages.containsKey(idx)) continue;
+      if (_comicMemoryPages.containsKey(idx) ||
+          _loadingComicPages.contains(idx)) {
+        continue;
+      }
+      _loadingComicPages.add(idx);
       final bytes = await ComicService.instance
           .readComicPage(_book.localPath, _comicEntries[idx]);
+      _loadingComicPages.remove(idx);
       if (bytes != null && mounted) {
         setState(() => _comicMemoryPages[idx] = bytes);
       }

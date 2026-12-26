@@ -138,6 +138,7 @@ class _MainShellState extends State<MainShell> {
       );
     }
     await _reloadData();
+    GoogleDriveService.instance.syncProgressOnly();
   }
 
   Future<void> _importLocal() async {

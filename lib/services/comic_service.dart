@@ -9,6 +9,54 @@ class ComicService {
 
   static const _imageExts = {'.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp'};
 
+  String? _cachedPath;
+  InputFileStream? _cachedInput;
+  Map<String, ArchiveFile>? _cachedFiles;
+  List<String>? _cachedPages;
+
+  Future<void> closeCache() async {
+    try {
+      await _cachedInput?.close();
+    } catch (_) {}
+    _cachedInput = null;
+    _cachedFiles = null;
+    _cachedPages = null;
+    _cachedPath = null;
+  }
+
+  Future<bool> _ensureArchiveLoaded(String path) async {
+    if (_cachedPath == path && _cachedFiles != null) {
+      return true;
+    }
+    await closeCache();
+    if (!await isZipArchive(path)) return false;
+
+    final input = InputFileStream(path);
+    try {
+      final archive = ZipDecoder().decodeStream(input);
+      final filesMap = <String, ArchiveFile>{};
+      final entries = <String>[];
+      for (final file in archive.files) {
+        if (!file.isFile) continue;
+        final lower = file.name.toLowerCase();
+        if (lower.contains('__macosx')) continue;
+        filesMap[file.name] = file;
+        if (_imageExts.any(lower.endsWith)) {
+          entries.add(file.name);
+        }
+      }
+      entries.sort(_naturalCompare);
+      _cachedPath = path;
+      _cachedInput = input;
+      _cachedFiles = filesMap;
+      _cachedPages = entries;
+      return true;
+    } catch (_) {
+      await input.close();
+      return false;
+    }
+  }
+
   Future<bool> isZipArchive(String path) async {
     final raf = await File(path).open();
     try {
@@ -20,42 +68,15 @@ class ComicService {
   }
 
   Future<List<String>> listComicPages(String path) async {
-    if (!await isZipArchive(path)) {
-      return [];
-    }
-    final input = InputFileStream(path);
-    try {
-      final archive = ZipDecoder().decodeStream(input);
-      final entries = <String>[];
-      for (final file in archive.files) {
-        if (!file.isFile) continue;
-        final lower = file.name.toLowerCase();
-        if (lower.contains('__macosx')) continue;
-        if (_imageExts.any(lower.endsWith)) {
-          entries.add(file.name);
-        }
-      }
-      entries.sort(_naturalCompare);
-      return entries;
-    } finally {
-      await input.close();
-    }
+    if (!await _ensureArchiveLoaded(path)) return [];
+    return List<String>.from(_cachedPages ?? const <String>[]);
   }
 
   Future<Uint8List?> readComicPage(String path, String entryName) async {
-    if (!await isZipArchive(path)) return null;
-    final input = InputFileStream(path);
-    try {
-      final archive = ZipDecoder().decodeStream(input);
-      for (final file in archive.files) {
-        if (file.name == entryName && file.isFile) {
-          return Uint8List.fromList(file.content as List<int>);
-        }
-      }
-      return null;
-    } finally {
-      await input.close();
-    }
+    if (!await _ensureArchiveLoaded(path)) return null;
+    final file = _cachedFiles?[entryName];
+    if (file == null) return null;
+    return Uint8List.fromList(file.content as List<int>);
   }
 
   Future<int> extractCoverAndCount(
